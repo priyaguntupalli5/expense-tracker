@@ -12,6 +12,17 @@ export interface Expense {
   tags?: string[];
 }
 
+/** Suggested form values read from a receipt photo; anything unreadable is absent. */
+export interface ReceiptScan {
+  title?: string;
+  amount?: number;
+  date?: string;        // ISO 'YYYY-MM-DD'
+  category?: string;    // a category value from this group
+  subcategory?: string; // a store/subcategory that exists under that category
+  notes?: string;
+  confidence?: 'high' | 'medium' | 'low';
+}
+
 export interface FixedExpense {
   id?: number;
   title: string;

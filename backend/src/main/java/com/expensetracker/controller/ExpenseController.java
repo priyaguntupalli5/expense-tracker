@@ -4,7 +4,9 @@ import com.expensetracker.dto.BulkTagRequest;
 import com.expensetracker.model.Expense;
 import com.expensetracker.model.SummaryDTO;
 import com.expensetracker.model.User;
+import com.expensetracker.service.DemoService;
 import com.expensetracker.service.ExpenseService;
+import com.expensetracker.service.ReceiptScanService;
 import jakarta.validation.Valid;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -21,9 +23,26 @@ import java.util.Map;
 public class ExpenseController {
 
     private final ExpenseService service;
+    private final ReceiptScanService receiptScanner;
 
-    public ExpenseController(ExpenseService service) {
+    public ExpenseController(ExpenseService service, ReceiptScanService receiptScanner) {
         this.service = service;
+        this.receiptScanner = receiptScanner;
+    }
+
+    /** Reads a receipt photo and returns suggested form values. Nothing is saved. */
+    @PostMapping("/scan-receipt")
+    public ResponseEntity<?> scanReceipt(@AuthenticationPrincipal User user,
+                                         @RequestBody Map<String, String> body) {
+        // Every scan costs money, and demo visitors are anonymous
+        if (user.getGroup().isDemo()) {
+            return ResponseEntity.badRequest().body(Map.of("error", DemoService.NOT_IN_DEMO));
+        }
+        try {
+            return ResponseEntity.ok(receiptScanner.scan(user.getGroup().getId(), body.get("imageData")));
+        } catch (ReceiptScanService.ScanException e) {
+            return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(Map.of("error", e.getMessage()));
+        }
     }
 
     @GetMapping

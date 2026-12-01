@@ -107,6 +107,12 @@
           <button type="button" mat-icon-button class="receipt-remove-btn" (click)="removeImage()" matTooltip="Remove receipt">
             <mat-icon>close</mat-icon>
           </button>
+          @if (scanning) {
+            <div class="scan-overlay">
+              <mat-spinner diameter="22"></mat-spinner>
+              <span>Reading receipt…</span>
+            </div>
+          }
         </div>
       }
     </div>
@@ -120,7 +126,7 @@
     mat-raised-button
     color="primary"
     (click)="save()"
-    [disabled]="form.invalid || saving">
+    [disabled]="form.invalid || saving || scanning">
     @if (saving) {
       <mat-spinner diameter="20" style="display:inline-block; margin-right:8px;"></mat-spinner>
     }
