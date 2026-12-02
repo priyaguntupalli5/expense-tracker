@@ -37,7 +37,7 @@ Parameters:
     NoEcho: true
     MinLength: 24
     Description: Shared secret EventBridge Scheduler sends in X-Job-Secret to /api/internal/jobs/*
-  AnthropicApiKey:
+  GeminiApiKey:
     Type: String
     NoEcho: true
     Default: ''
@@ -88,7 +88,7 @@ Resources:
           VAPID_PRIVATE_KEY: !Ref VapidPrivateKey
           VAPID_SUBJECT: !Ref VapidSubject
           APP_JOBS_SECRET: !Ref JobSecret
-          ANTHROPIC_API_KEY: !Ref AnthropicApiKey
+          GEMINI_API_KEY: !Ref GeminiApiKey
       # Each schedule sends an HTTP API v2-shaped event, which LambdaHandler routes to JobController.
       Events:
         RecurringEntries:

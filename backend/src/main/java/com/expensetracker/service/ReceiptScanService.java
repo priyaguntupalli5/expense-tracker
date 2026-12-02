@@ -27,7 +27,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reads a receipt photo with Claude and proposes values for the Add Expense form. The model is
+ * Reads a receipt photo with Google Gemini and proposes values for the Add Expense form. The model is
  * only ever shown this group's own categories and stores, and its answer is checked against them,
  * so the form never gets a category or store that isn't in the dropdowns.
  */
@@ -36,8 +36,7 @@ public class ReceiptScanService {
 
     private static final Logger log = LoggerFactory.getLogger(ReceiptScanService.class);
 
-    private static final String API_URL   = "https://api.anthropic.com/v1/messages";
-    private static final String TOOL_NAME = "record_receipt";
+    private static final String API_BASE  = "https://generativelanguage.googleapis.com/v1beta/models/";
     private static final String REFUNDS   = "Refunds & Credits"; // see SubcategoryController
     private static final Pattern DATA_URL = Pattern.compile("^data:(image/[a-zA-Z0-9.+-]+);base64,(.+)$", Pattern.DOTALL);
     // Lambda's own timeout is 30 s — fail with a clear message before it cuts the request off
@@ -58,8 +57,8 @@ public class ReceiptScanService {
 
     public ReceiptScanService(GroupCategoryRepository categoryRepo,
                               GroupSubcategoryRepository subcategoryRepo,
-                              @Value("${anthropic.api.key:}") String apiKey,
-                              @Value("${anthropic.model:claude-haiku-5-5}") String model) {
+                              @Value("${gemini.api.key:}") String apiKey,
+                              @Value("${gemini.model:gemini-4-hydrogen}") String model) {
         this.categoryRepo    = categoryRepo;
         this.subcategoryRepo = subcategoryRepo;
         this.apiKey          = apiKey == null ? "" : apiKey.trim();
@@ -89,8 +88,8 @@ public class ReceiptScanService {
             if (list != null) list.add(gs.getName());
         }
 
-        JsonNode toolInput = callClaude(buildRequest(mediaType, base64, categories, subsByCategory));
-        return validate(toolInput, categories, subsByCategory);
+        JsonNode result = callGemini(buildRequest(mediaType, base64, categories, subsByCategory));
+        return validate(result, categories, subsByCategory);
     }
 
     // ── Request ────────────────────────────────────────────────────────────────
@@ -105,7 +104,7 @@ public class ReceiptScanService {
         }
 
         String prompt = """
-            This is a photo of a receipt for a household expense tracker. Read it and call %s.
+            This is a photo of a receipt for a household expense tracker. Read it and fill in the fields.
 
             Today is %s.
 
@@ -120,8 +119,8 @@ public class ReceiptScanService {
 
             Categories available (use the value before the parentheses):
             %s
-            If the image is not a receipt, still call the tool with confidence "low" and your best guess; leave out anything you cannot read rather than inventing it.
-            """.formatted(TOOL_NAME, LocalDate.now(), REFUNDS, catalog);
+            If the image is not a receipt, still answer with confidence "low" and your best guess; leave out anything you cannot read rather than inventing it.
+            """.formatted(LocalDate.now(), REFUNDS, catalog);
 
         ObjectNode props = mapper.createObjectNode();
         props.putObject("title").put("type", "string");
@@ -132,37 +131,33 @@ public class ReceiptScanService {
         categories.forEach(c -> enumVals.add(c.getValue()));
         props.putObject("subcategory").put("type", "string");
         props.putObject("notes").put("type", "string");
-        props.putObject("confidence").put("type", "string").putArray("enum").add("high").add("medium").add("low");
+        ObjectNode conf = props.putObject("confidence").put("type", "string");
+        conf.putArray("enum").add("high").add("medium").add("low");
 
-        ObjectNode root = mapper.createObjectNode();
-        root.put("model", model);
-        root.put("max_tokens", 600);
-
-        ObjectNode tool = root.putArray("tools").addObject();
-        tool.put("name", TOOL_NAME);
-        tool.put("description", "Record the fields read from the receipt.");
-        ObjectNode schema = tool.putObject("input_schema");
+        ObjectNode schema = mapper.createObjectNode();
         schema.put("type", "object");
         schema.set("properties", props);
         schema.putArray("required").add("title").add("amount").add("category").add("confidence");
-        root.putObject("tool_choice").put("type", "tool").put("name", TOOL_NAME);
 
-        ArrayNode content = root.putArray("messages").addObject().put("role", "user").putArray("content");
-        ObjectNode source = content.addObject().put("type", "image").putObject("source");
-        source.put("type", "base64").put("media_type", mediaType).put("data", base64);
-        content.addObject().put("type", "text").put("text", prompt);
+        ObjectNode root = mapper.createObjectNode();
+        ArrayNode parts = root.putArray("contents").addObject().putArray("parts");
+        parts.addObject().putObject("inline_data").put("mime_type", mediaType).put("data", base64);
+        parts.addObject().put("text", prompt);
+        ObjectNode gen = root.putObject("generationConfig");
+        gen.put("responseMimeType", "application/json");
+        gen.set("responseSchema", schema);
+        gen.put("temperature", 0);
 
         return root.toString();
     }
 
-    private JsonNode callClaude(String body) {
+    private JsonNode callGemini(String body) {
         HttpResponse<String> res;
         try {
-            res = http.send(HttpRequest.newBuilder(URI.create(API_URL))
+            res = http.send(HttpRequest.newBuilder(URI.create(API_BASE + model + ":generateContent"))
                 .timeout(TIMEOUT)
                 .header("content-type", "application/json")
-                .header("x-api-key", apiKey)
-                .header("anthropic-version", "2023-06-01")
+                .header("x-goog-api-key", apiKey)
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .build(), HttpResponse.BodyHandlers.ofString());
         } catch (java.net.http.HttpTimeoutException e) {
@@ -177,18 +172,16 @@ public class ReceiptScanService {
 
         if (res.statusCode() != 200) {
             // The body can echo request details — log it, never return it
-            log.warn("Receipt scan: Anthropic API returned {}: {}", res.statusCode(), res.body());
+            log.warn("Receipt scan: Gemini API returned {}: {}", res.statusCode(), res.body());
             throw new ScanException(res.statusCode() == 429
-                ? "Too many scans right now. Wait a moment and try again."
+                ? "Daily free scan limit reached, or too many scans at once. Try again later."
                 : "Couldn't read that receipt. You can fill the form in by hand.");
         }
 
         try {
-            for (JsonNode block : mapper.readTree(res.body()).path("content")) {
-                if ("tool_use".equals(block.path("type").asText()) && TOOL_NAME.equals(block.path("name").asText())) {
-                    return block.path("input");
-                }
-            }
+            String text = mapper.readTree(res.body()).path("candidates").path(0)
+                .path("content").path("parts").path(0).path("text").asText("");
+            if (!text.isBlank()) return mapper.readTree(text);
         } catch (Exception e) {
             log.warn("Receipt scan: unreadable response: {}", e.toString());
         }
