@@ -16,7 +16,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { BehaviorSubject, Observable, combineLatest } from 'rxjs';
 import { map, startWith } from 'rxjs/operators';
 import { ExpenseService } from '../../services/expense.service';
-import { Category, Expense, ReceiptScan } from '../../models/expense.model';
+import { Category, Expense } from '../../models/expense.model';
 
 @Component({
   selector: 'app-expense-form',
@@ -41,8 +41,6 @@ export class ExpenseFormComponent implements OnInit {
   isEditing = false;
   saving = false;
   loadingImage = false;
-  scanning = false;
-  private scanSeq = 0;
   // Only send imageData on update when the user changed it; omitted = keep the stored receipt
   private imageChanged = false;
   readonly isAndroid = /Android/i.test(navigator.userAgent);
@@ -133,71 +131,21 @@ export class ExpenseFormComponent implements OnInit {
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
-        this.form.patchValue({ imageData: this.resize(img, 1024, 0.75) });
+        const maxW = 1024;
+        const ratio = Math.min(1, maxW / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width  = Math.round(img.width  * ratio);
+        canvas.height = Math.round(img.height * ratio);
+        canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+        this.form.patchValue({ imageData: canvas.toDataURL('image/jpeg', 0.75) });
         this.imageChanged = true;
-        // A new expense is filled in from the photo; editing never overwrites what's already saved
-        if (!this.isEditing) this.scanReceipt(this.resize(img, 1600, 0.85));
       };
       img.src = e.target!.result as string;
     };
     reader.readAsDataURL(file);
   }
 
-  // Scales so the longest side is at most maxSide — tall receipts need the height to stay legible
-  private resize(img: HTMLImageElement, maxSide: number, quality: number): string {
-    const ratio = Math.min(1, maxSide / Math.max(img.width, img.height));
-    const canvas = document.createElement('canvas');
-    canvas.width  = Math.round(img.width  * ratio);
-    canvas.height = Math.round(img.height * ratio);
-    canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', quality);
-  }
-
-  private scanReceipt(imageData: string) {
-    const scanId = ++this.scanSeq;
-    this.scanning = true;
-    this.expenseService.scanReceipt(imageData).subscribe({
-      next: (r) => {
-        if (scanId !== this.scanSeq) return; // receipt was replaced or removed meanwhile
-        this.scanning = false;
-        this.applyScan(r);
-      },
-      error: (err) => {
-        if (scanId !== this.scanSeq) return;
-        this.scanning = false;
-        const msg = err?.error?.error ?? "Couldn't read that receipt. You can fill the form in by hand.";
-        this.snackBar.open(msg, 'OK', { duration: 5000 });
-      },
-    });
-  }
-
-  private applyScan(r: ReceiptScan) {
-    const patch: Record<string, unknown> = {};
-    if (r.title)  patch['title']  = r.title;
-    if (r.amount) patch['amount'] = r.amount;
-    if (r.date)   patch['date']   = new Date(r.date + 'T00:00:00');
-    if (r.notes) {
-      const existing = (this.form.value.notes ?? '').trim();
-      patch['notes'] = existing ? `${existing}\n${r.notes}` : r.notes;
-    }
-    // Changing the category clears the subcategory, so set the store afterwards
-    if (r.category && r.category !== this.form.value.category) {
-      this.form.patchValue({ category: r.category });
-    }
-    this.form.patchValue(patch);
-    if (r.subcategory) this.form.patchValue({ subcategory: r.subcategory }, { emitEvent: false });
-
-    const filled = Object.keys(patch).length > 0 || !!r.category;
-    this.snackBar.open(
-      !filled ? "Couldn't read anything from that photo. You can fill the form in by hand."
-      : r.confidence === 'low' ? 'Filled in what I could, but the photo was hard to read. Please check everything.'
-      : 'Filled in from your receipt. Please check it before saving.',
-      'OK', { duration: 5000 });
-  }
-
   removeImage() {
-    this.scanSeq++; // drop any scan still in flight
-    this.scanning = false;
     this.form.patchValue({ imageData: null });
     this.imageChanged = true;
   }

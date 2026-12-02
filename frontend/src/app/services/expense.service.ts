@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { BehaviorSubject, Observable, Subject, catchError, map, of, tap } from 'rxjs';
-import { BankAccount, Category, Expense, FixedExpense, ReceiptScan, SavingsBalance, SavingsEntry, Subcategory, Summary, TransferRequest } from '../models/expense.model';
+import { BankAccount, Category, Expense, FixedExpense, SavingsBalance, SavingsEntry, Subcategory, Summary, TransferRequest } from '../models/expense.model';
 import { environment } from '../../environments/environment';
 
 const API = environment.apiUrl;
@@ -75,11 +75,6 @@ export class ExpenseService {
       map(r => r.imageData),
       catchError(() => of(null)),
     );
-  }
-
-  // Reads a receipt photo and suggests form values; nothing is saved
-  scanReceipt(imageData: string): Observable<ReceiptScan> {
-    return this.http.post<ReceiptScan>(`${API}/expenses/scan-receipt`, { imageData });
   }
 
   addTag(ids: number[], tag: string): Observable<void> {

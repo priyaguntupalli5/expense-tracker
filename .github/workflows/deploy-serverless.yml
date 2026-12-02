@@ -64,7 +64,6 @@ jobs:
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
           JOB_SECRET: ${{ secrets.JOB_SECRET }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           sam deploy --no-progressbar --parameter-overrides \
             "DbHost=$DB_HOST" \
@@ -75,7 +74,6 @@ jobs:
             "VapidPrivateKey=$VAPID_PRIVATE_KEY" \
             "VapidSubject=${VAPID_SUBJECT:-https://localhost}" \
             "JobSecret=$JOB_SECRET" \
-            "GeminiApiKey=$GEMINI_API_KEY" \
             "SchedulesState=${{ vars.SCHEDULES_STATE || 'DISABLED' }}"
 
       - name: Read stack outputs
